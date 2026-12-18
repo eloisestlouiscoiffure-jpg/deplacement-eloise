@@ -51,7 +51,7 @@ footer{margin-top:20px;font-size:13px;color:var(--soft);text-align:center}
 {
 /* ====== RÉGLAGES — modifiez seulement ici ====== */
 const C = {
-  depart: { nom: "Daveluyville", lat: 46.2003, lon: -72.1336 },
+  depart: { nom: "Daveluyville", lat: 46.2008983, lon: -72.1366603 },
   tarifKm: 0.50,      // $ par km (aller-retour)
   kmGratuits: 10,     // gratuit si le trajet aller-retour est de 10 km ou moins
   kmMax: 100,         // distance maximale (aller simple)
@@ -67,35 +67,41 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;"
 
 function frais(ar) { return ar <= C.kmGratuits ? 0 : Math.round(ar * 10 * C.tarifKm * 100) / 1000; }
 
-async function photon(q) {
-  const u = `https://photon.komoot.io/api/?limit=5&lang=fr&lat=${C.depart.lat}&lon=${C.depart.lon}&q=` + encodeURIComponent(q);
+async function photon(q, num) {
+  const u = `https://photon.komoot.io/api/?limit=10&lang=fr&lat=${C.depart.lat}&lon=${C.depart.lon}&q=` + encodeURIComponent(q);
   const r = await fetch(u);
   if (!r.ok) return null;
   const j = await r.json();
-  const f = (j.features || []).find(x => (x.properties.countrycode || "").toUpperCase() === "CA");
-  if (!f) return null;
+  const ca = (j.features || []).filter(x => (x.properties.countrycode || "").toUpperCase() === "CA");
+  if (!ca.length) return null;
+  const f = (num && ca.find(x => x.properties.housenumber === num)) || ca[0];
   const p = f.properties;
   const nom = [[p.housenumber, p.street || p.name].filter(Boolean).join(" "), p.city || p.town || p.village || p.county, p.state].filter(Boolean).join(", ");
-  return { lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], nom };
+  return { lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], nom, exact: !num || p.housenumber === num };
 }
 
-async function nominatim(q) {
-  const u = "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ca&accept-language=fr&q=" + encodeURIComponent(q);
+async function nominatim(q, num) {
+  const u = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&countrycodes=ca&accept-language=fr&q=" + encodeURIComponent(q);
   const r = await fetch(u);
   if (!r.ok) return null;
   const j = await r.json();
   if (!j.length) return null;
-  return { lat: +j[0].lat, lon: +j[0].lon, nom: j[0].display_name.split(",").slice(0, 3).join(",") };
+  return { lat: +j[0].lat, lon: +j[0].lon, nom: j[0].display_name.split(",").slice(0, 3).join(","), exact: !num || (j[0].address || {}).house_number === num };
 }
 
 async function geocode(q) {
-  const essais = [q + ", Québec", q];
-  for (const t of essais) {
+  const num = (q.match(/^\s*(\d+[a-zA-Z]?)\b/) || [])[1];
+  let proche = null;
+  for (const t of [q + ", Québec", q]) {
     for (const fn of [photon, nominatim]) {
-      try { const p = await fn(t); if (p) return p; } catch {}
+      try {
+        const p = await fn(t, num);
+        if (p && p.exact) return p;
+        if (p && !proche) proche = p;
+      } catch {}
     }
   }
-  return null;
+  return proche;
 }
 
 async function route(a, b) {
@@ -135,6 +141,7 @@ $("f").addEventListener("submit", async e => {
        <div class="fee">${f === 0 ? "Gratuit" : $$(f)}</div>
        <div class="det">${approx ? "Environ " : ""}${km(ar)} aller-retour depuis ${esc(C.depart.nom)}</div>
        <div class="det">${esc(p.nom)}</div>` +
+      (p.exact ? "" : `<p class="det"><strong>Numéro civique introuvable</strong> : calcul fait avec l'adresse la plus proche trouvée. Le prix peut varier légèrement.</p>`) +
       (C.lienReservation ? `<a class="btn" href="${esc(C.lienReservation)}">Réserver mon rendez-vous</a>` : "");
   } catch {
     res.innerHTML = `<p class="err">Le calcul n'a pas fonctionné. Réessayez dans un instant.</p>`;
