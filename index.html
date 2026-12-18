@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frais de déplacement · Éloïse St-Louis, coiffure à domicile</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=Nunito+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbf4f1,#1e1719);--card:light-dark(#fff,#2a2023);--ink:light-dark(#2b1d21,#f6ebee);--soft:light-dark(#7a6268,#c9b3b9);--rose:#b5446e;--line:light-dark(#ecdde2,#43333a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Nunito Sans",system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:28px 16px}
+main{width:100%;max-width:520px}
+header{text-align:center;margin-bottom:22px}
+h1{font:600 clamp(28px,7vw,40px)/1.08 Fraunces,Georgia,serif;margin:0 0 6px}
+header p{margin:0;color:var(--soft)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px}
+label{display:block;font-weight:700;margin-bottom:8px}
+input{width:100%;font:inherit;font-size:16px;padding:14px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+input:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+small{display:block;color:var(--soft);margin-top:6px;font-size:14px}
+button,.btn{display:block;width:100%;margin-top:16px;padding:15px;border:0;border-radius:12px;background:var(--rose);color:#fff;font:700 17px "Nunito Sans",sans-serif;cursor:pointer;text-align:center;text-decoration:none;min-height:48px}
+button:disabled{opacity:.6;cursor:wait}
+#res{margin-top:20px;text-align:center}
+.fee{font:600 clamp(44px,14vw,64px)/1 Fraunces,Georgia,serif;color:var(--rose);margin:6px 0}
+.det{color:var(--soft);font-size:15px}
+.err{color:#c0392b;font-weight:700}
+.rules{margin-top:18px;font-size:15px;color:var(--soft)}
+.rules ul{padding-left:20px;margin:6px 0 0}
+footer{margin-top:20px;font-size:13px;color:var(--soft);text-align:center}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Frais de déplacement</h1>
+    <p>Éloïse St-Louis, coiffure à domicile</p>
+  </header>
+
+  <form class="card" id="f">
+    <label for="adr">Votre adresse</label>
+    <input id="adr" autocomplete="street-address" placeholder="Ex. : 123 rue Principale, Victoriaville" required>
+    <small>Numéro, rue et ville</small>
+    <button id="go" type="submit">Calculer mes frais</button>
+    <div id="res" aria-live="polite"></div>
+  </form>
+
+  <div class="rules">
+    <strong>Comment c'est calculé</strong>
+    <ul id="rl"></ul>
+  </div>
+
+  <footer>Distances : OpenStreetMap · OSRM</footer>
+</main>
+
+<script>
+{
+/* ====== RÉGLAGES — modifiez seulement ici ====== */
+const C = {
+  depart: { nom: "Daveluyville", lat: 46.2003, lon: -72.1336 },
+  tarifKm: 0.50,      // $ par km (aller-retour)
+  kmGratuits: 10,     // gratuit si le trajet aller-retour est de 10 km ou moins
+  kmMax: 100,         // distance maximale (aller simple)
+  lienReservation: "https://squareup.com/appointments/book/LTMT50DQJ6QSJ/start"
+};
+/* ================================================ */
+
+const $ = id => document.getElementById(id);
+const $$ = n => n.toLocaleString("fr-CA", { style: "currency", currency: "CAD" });
+const km = n => n.toLocaleString("fr-CA", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " km";
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+$("rl").innerHTML = [
+  `Départ de ${esc(C.depart.nom)}, distance en voiture aller-retour`,
+  `Gratuit si le trajet aller-retour est de ${C.kmGratuits} km ou moins`,
+  `Au-delà, ${$$(C.tarifKm)} par km pour tout le trajet aller-retour`,
+  `Déplacement jusqu'à ${C.kmMax} km de distance (aller simple)`
+].map(t => `<li>${t}</li>`).join("");
+
+function frais(ar) { return ar <= C.kmGratuits ? 0 : Math.round(ar * 10 * C.tarifKm * 100) / 1000; }
+
+async function geocode(q) {
+  const u = "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ca&accept-language=fr&q=" + encodeURIComponent(q + ", Québec");
+  const r = await fetch(u);
+  if (!r.ok) throw 0;
+  const j = await r.json();
+  if (!j.length) return null;
+  return { lat: +j[0].lat, lon: +j[0].lon, nom: j[0].display_name };
+}
+
+async function route(a, b) {
+  const u = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`;
+  const r = await fetch(u);
+  if (!r.ok) throw 0;
+  const j = await r.json();
+  if (j.code !== "Ok") throw 0;
+  return j.routes[0].distance / 1000;
+}
+
+function volOiseau(a, b) {
+  const R = 6371, t = x => x * Math.PI / 180;
+  const dl = t(b.lat - a.lat), dn = t(b.lon - a.lon);
+  const h = Math.sin(dl / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dn / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h)) * 1.3;
+}
+
+$("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("adr").value.trim();
+  if (!q) return;
+  const go = $("go"), res = $("res");
+  go.disabled = true; go.textContent = "Calcul en cours…"; res.innerHTML = "";
+  try {
+    const p = await geocode(q);
+    if (!p) { res.innerHTML = `<p class="err">Adresse introuvable. Vérifiez le numéro, la rue et la ville.</p>`; return; }
+    let d, approx = false;
+    try { d = await route(C.depart, p); } catch { d = volOiseau(C.depart, p); approx = true; }
+    if (d > C.kmMax) {
+      res.innerHTML = `<p class="err">Désolée, votre adresse est à ${km(d)}. Je me déplace jusqu'à ${C.kmMax} km.</p><p class="det">Écrivez-moi pour en discuter!</p>`;
+      return;
+    }
+    const ar = Math.round(d * 2 * 10) / 10, f = frais(ar);
+    res.innerHTML =
+      `<div class="det">Frais de déplacement</div>
+       <div class="fee">${f === 0 ? "Gratuit" : $$(f)}</div>
+       <div class="det">${approx ? "Environ " : ""}${km(ar)} aller-retour depuis ${esc(C.depart.nom)}</div>
+       <div class="det">${esc(p.nom.split(",").slice(0, 3).join(","))}</div>` +
+      (C.lienReservation ? `<a class="btn" href="${esc(C.lienReservation)}">Réserver mon rendez-vous</a>` : "");
+  } catch {
+    res.innerHTML = `<p class="err">Le calcul n'a pas fonctionné. Réessayez dans un instant.</p>`;
+  } finally {
+    go.disabled = false; go.textContent = "Calculer mes frais";
+  }
+});
+}
+</script>
+</body>
+</html>
